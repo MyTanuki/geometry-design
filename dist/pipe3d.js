@@ -222,11 +222,13 @@ function start() {
   const branchMessage = element('branch-message');
   const updateButton = element('update-point');
   const undoButton = element('undo');
+  const redoButton = element('redo');
   const saveStatus = element('save-status');
   const message = element('route-message');
   const table = element('route-table');
   let route = { version: 1, diameter: 100, points: [] };
   const history = [];
+  const future = [];
   let network;
   let selected;
   let activePath = 0;
@@ -351,6 +353,7 @@ function start() {
     element('segment-count').textContent = total.segments;
     element('empty').hidden = route.points.length > 0;
     undoButton.disabled = !history.length;
+    redoButton.disabled = !future.length;
     diameterInput.value = route.diameter;
     renderMaterials();
     renderPathInput();
@@ -402,6 +405,7 @@ function start() {
   function commit(next, reference = selected, keepDraft = false, path = activePath) {
     history.push({ route, selected, activePath });
     if (history.length > 50) history.shift();
+    future.length = 0;
     route = next;
     selected = reference;
     activePath = path;
@@ -851,24 +855,32 @@ function start() {
     commit(withUpdatedPoint(path, index, point), selected, true);
   });
 
-  undoButton.addEventListener('click', () => {
-    const previous = history.pop();
+  function restoreHistory(source, destination, messageText) {
+    const previous = source.pop();
     if (!previous) return;
+    destination.push({ route, selected, activePath });
+    if (destination.length > 50) destination.shift();
     planDrag = undefined;
     pendingBranch = undefined;
     ({ route, selected, activePath } = previous);
     persist();
     renderRoute();
     fitPlan();
-    announce('ย้อนกลับการเปลี่ยนแปลงล่าสุดแล้ว');
-  });
+    announce(messageText);
+  }
+  undoButton.addEventListener('click', () => restoreHistory(history, future, 'ย้อนกลับการเปลี่ยนแปลงล่าสุดแล้ว'));
+  redoButton.addEventListener('click', () => restoreHistory(future, history, 'ทำซ้ำการเปลี่ยนแปลงแล้ว'));
 
   document.addEventListener('keydown', (event) => {
-    if (event.key !== 'Backspace' || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing || event.repeat || event.defaultPrevented) return;
+    if (event.altKey || event.shiftKey || event.isComposing || event.repeat || event.defaultPrevented) return;
     const target = event.target;
     if (target instanceof Element && (target.closest('input, textarea, select') || target.isContentEditable)) return;
+    const backspace = event.key === 'Backspace' && !event.ctrlKey && !event.metaKey;
+    const shortcut = event.ctrlKey && !event.metaKey ? event.key.toLowerCase() : '';
+    if (!backspace && shortcut !== 'z' && shortcut !== 'y') return;
     event.preventDefault();
-    undoButton.click();
+    if (backspace || shortcut === 'z') undoButton.click();
+    else redoButton.click();
   });
 
   const routeFile = element('route-file');
