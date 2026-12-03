@@ -26,6 +26,7 @@ jobs:
         run: |
           node --check dist/app.js
           node --check dist/geometry.js
+          node --check dist/pipe3d.js
 
   deploy:
     name: Deploy

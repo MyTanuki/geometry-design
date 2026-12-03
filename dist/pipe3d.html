@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07131f">
+  <meta name="description" content="วางแนวท่อ 3D กำหนดระดับ และประมาณความยาวกับจำนวนจุดเปลี่ยนทิศ">
+  <title>แนวท่อ 3D · ScaleSketch</title>
+  <link rel="stylesheet" href="./pipe3d.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./" aria-label="กลับไปยัง ScaleSketch 2D"><span class="brand-mark" aria-hidden="true"></span>ScaleSketch</a>
+    <nav aria-label="พื้นที่ทำงาน" class="workspace-nav">
+      <a href="./">แบบร่าง 2D</a>
+      <a href="./pipe3d.html" aria-current="page">แนวท่อ 3D</a>
+    </nav>
+    <div class="file-actions">
+      <button type="button" id="undo" disabled><span aria-hidden="true">↶</span> ย้อนกลับ</button>
+      <button type="button" id="open-route">เปิด JSON</button>
+      <button type="button" id="save-route">บันทึก JSON</button>
+      <input id="route-file" type="file" accept=".json,application/json" hidden>
+    </div>
+  </header>
+
+  <main>
+    <header class="page-head">
+      <div>
+        <h1>แนวท่อ 3D</h1>
+        <p>คลิกวางจุดบนผัง ลากเพื่อย้าย และกำหนดระดับ Z ของแต่ละจุด</p>
+      </div>
+      <p role="status" class="save-status" id="save-status"></p>
+    </header>
+
+    <dl class="metrics" aria-label="สรุปแนวท่อ">
+      <div><dt>ความยาวรวมตามแนวแกน</dt><dd><output id="total-length">0.00</output><span>ม.</span></dd></div>
+      <div><dt>จุดดัด</dt><dd><output id="bend-count">0</output><span>จุด</span></dd><dd id="reversal-count" class="reversal-count" hidden></dd></div>
+      <div><dt>จำนวนช่วงท่อ</dt><dd><output id="segment-count">0</output><span>ช่วง</span></dd></div>
+    </dl>
+
+    <div class="workspace">
+      <section class="panel plan-panel" aria-labelledby="plan-heading">
+        <header class="panel-head">
+          <div><h2 id="plan-heading">ผังด้านบน</h2><p>X / Y · เมตร</p></div>
+          <div class="view-controls">
+            <button type="button" id="plan-zoom-out" aria-label="ย่อผัง">−</button>
+            <button type="button" id="plan-zoom-in" aria-label="ขยายผัง">+</button>
+            <button type="button" id="plan-fit">พอดี</button>
+          </div>
+        </header>
+        <canvas id="plan-canvas" aria-label="ผังแนวท่อด้านบน ใช้ช่องกรอกพิกัดเพื่อเพิ่มและแก้ไขจุดด้วยแป้นพิมพ์"></canvas>
+        <footer class="panel-foot"><span id="plan-grid">กริด 1 ม.</span><span id="plan-position" aria-hidden="true"></span></footer>
+      </section>
+
+      <section class="panel orbit-panel" aria-labelledby="orbit-heading">
+        <header class="panel-head">
+          <div><h2 id="orbit-heading">มุมมอง 3D</h2><p>X / Y / Z · เมตร</p></div>
+          <div class="view-controls">
+            <button type="button" id="orbit-zoom-out" aria-label="ย่อมุมมอง 3D">−</button>
+            <button type="button" id="orbit-zoom-in" aria-label="ขยายมุมมอง 3D">+</button>
+            <button type="button" id="orbit-reset">ตั้งมุมเดิม</button>
+          </div>
+        </header>
+        <canvas id="orbit-canvas" tabindex="0" aria-label="มุมมองแนวท่อ 3D ลากหรือกดปุ่มลูกศรเพื่อหมุนมุมมอง"></canvas>
+        <footer class="panel-foot"><span><i class="legend-dot"></i> จุดดัด</span><span id="reversal-legend" hidden><i class="legend-dot reversal-dot"></i> กลับทิศ 180°</span><span>ลากเพื่อหมุน</span></footer>
+      </section>
+
+      <aside class="panel route-panel" aria-labelledby="route-heading">
+        <header class="panel-head"><div><h2 id="route-heading">จุดบนแนวท่อ</h2><p>พิกัดจากจุดอ้างอิง (0, 0, 0)</p></div></header>
+        <div class="route-form-wrap">
+          <label class="diameter-field">เส้นผ่านศูนย์กลาง (มม.) <input id="diameter" type="number" min="1" max="10000" value="100" step="any"></label>
+          <form id="coordinate-form" aria-describedby="route-message">
+            <div class="coords">
+              <label>X (ม.)<input id="point-x" type="number" min="-100000" max="100000" step="any" value="0" required></label>
+              <label>Y (ม.)<input id="point-y" type="number" min="-100000" max="100000" step="any" value="0" required></label>
+              <label>Z (ม.)<input id="point-z" type="number" min="-100000" max="100000" step="any" value="0" required></label>
+            </div>
+            <div class="form-actions">
+              <button class="primary" type="submit" id="add-point">เพิ่มจุด</button>
+              <button type="button" id="update-point" disabled>แก้ไขจุดที่เลือก</button>
+            </div>
+          </form>
+          <p id="route-message" role="status" class="route-message">คลิกบนผังเพื่อเพิ่มจุดที่ระดับ Z ตามช่องกรอก</p>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <caption class="sr-only">พิกัดและความยาวจากจุดก่อนหน้า หน่วยเมตร</caption>
+            <thead><tr><th scope="col">จุด</th><th scope="col">X</th><th scope="col">Y</th><th scope="col">Z</th><th scope="col">ช่วง (ม.)</th></tr></thead>
+            <tbody id="route-table"></tbody>
+          </table>
+          <p id="empty" class="empty">เริ่มบนผังหรือกรอกพิกัดจุดแรก</p>
+        </div>
+        <p class="estimate-note">ระยะรวมใช้เส้นตรง 3D ระหว่างจุด ค่านี้ยังไม่รวมระยะเผื่อรัศมีดัดและข้อต่อ</p>
+      </aside>
+    </div>
+  </main>
+  <script type="module" src="./pipe3d.js"></script>
+</body>
+</html>
