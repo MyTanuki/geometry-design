@@ -863,6 +863,14 @@ function start() {
     announce('ย้อนกลับการเปลี่ยนแปลงล่าสุดแล้ว');
   });
 
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Backspace' || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing || event.repeat || event.defaultPrevented) return;
+    const target = event.target;
+    if (target instanceof Element && (target.closest('input, textarea, select') || target.isContentEditable)) return;
+    event.preventDefault();
+    undoButton.click();
+  });
+
   const routeFile = element('route-file');
   let importSequence = 0;
   element('open-route').addEventListener('click', () => routeFile.click());
