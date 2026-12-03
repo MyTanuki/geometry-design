@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { measureRoute, parseRoute } from '../dist/pipe3d.js';
+import { measureNetwork, measureRoute, parseRoute } from '../dist/pipe3d.js';
 
 const point = (x, y, z) => ({ x, y, z });
 
@@ -119,4 +119,103 @@ test('round-trips assignments, including a stale assignment awaiting review', ()
     const invalid = { ...route, points: [{ ...route.points[0], fittingAngle }] };
     assert.throws(() => parseRoute(JSON.stringify(invalid)), /Invalid fitting angle/);
   }
+});
+
+function teeRoute(outlet = point(2, 0, 4)) {
+  return {
+    version: 2,
+    diameter: 100,
+    points: [point(0, 0, 0), { ...point(2, 0, 0), fittingAngle: 90 }, point(5, 0, 0)],
+    branches: [{ anchor: { path: 0, index: 1 }, points: [outlet] }],
+  };
+}
+
+test('counts a vertical tee once, retaining any old assignment without reporting an elbow or mismatch at the shared node', () => {
+  const route = teeRoute();
+  const parsed = parseRoute(JSON.stringify(route));
+  const { paths, total } = measureNetwork(parsed);
+
+  assert.deepEqual(parsed, route);
+  assert.deepEqual(total, {
+    length: 9, segments: 3, bends: 0, reversals: 0, unclassified: 0, mismatches: 0,
+    tees: 1, invalidTees: 0, fittingCounts: { 45: 0, 90: 0 },
+  });
+  assert.deepEqual(paths[0].junctions.get(1), { valid: true, runAngle: 180, outletAngles: [90, 90], path: 1 });
+  assert.deepEqual(paths[1].points[0], point(2, 0, 0));
+});
+
+test('counts nested tees and independent elbows with each segment measured once', () => {
+  const route = teeRoute(point(2, 0, 2));
+  route.branches[0].points.push({ ...point(2, 0, 4), fittingAngle: 90 }, point(2, 2, 4));
+  route.branches.push({ anchor: { path: 1, index: 1 }, points: [point(5, 0, 2)] });
+
+  const parsed = parseRoute(JSON.stringify(route));
+  const { paths, total } = measureNetwork(parsed);
+  assert.deepEqual(parsed, route);
+  assert.equal(total.length, 14);
+  assert.equal(total.segments, 6);
+  assert.equal(total.tees, 2);
+  assert.equal(total.bends, 1);
+  assert.deepEqual(total.fittingCounts, { 45: 0, 90: 1 });
+
+  parsed.branches[0].points[0].z = 2.5;
+  const edited = measureNetwork(parsed);
+  assert.equal(paths[2].points[0].z, 2);
+  assert.equal(edited.paths[2].points[0].z, 2.5);
+  assert.equal(edited.total.invalidTees, 1);
+  assert.equal(edited.total.tees, 1);
+  assert.ok(Math.abs(edited.total.length - (11 + Math.hypot(3, 0.5))) < 1e-12);
+});
+
+test('estimates a tee on a sloped 3D run and warns when an edit bends the run', () => {
+  const route = teeRoute(point(4, 0, 0));
+  route.points = [point(0, 0, 0), { ...point(2, 0, 2), fittingAngle: 90 }, point(5, 0, 5)];
+  assert.equal(measureNetwork(route).total.tees, 1);
+
+  route.points[2] = point(0, 0, 4);
+  const { paths, total } = measureNetwork(route);
+  assert.equal(total.tees, 0);
+  assert.equal(total.invalidTees, 1);
+  assert.equal(total.fittingCounts[90], 0);
+  assert.equal(total.unclassified, 0);
+  assert.equal(paths[0].junctions.get(1).runAngle, 90);
+});
+
+test('applies the 3D tee tolerance on the outlet rather than only checking the plan view', () => {
+  for (const [delta, valid] of [[0.01, true], [0.010001, false]]) {
+    const offset = Math.tan(delta * Math.PI / 180);
+    const route = teeRoute(point(2 + offset, 0, 1));
+    assert.equal(measureNetwork(route).total.tees, Number(valid));
+    assert.equal(measureNetwork(route).total.invalidTees, Number(!valid));
+  }
+});
+
+test('rejects empty or collapsed branches, invalid or duplicate anchors, and forward references', () => {
+  const valid = teeRoute();
+  for (const badBranches of [
+    [],
+    [null],
+    [{ ...valid.branches[0], points: [] }],
+    [{ ...valid.branches[0], points: [point(2, 0, 0)] }],
+    [{ ...valid.branches[0], points: [point(2, 0, 4), point(2, 0, 4)] }],
+    [{ ...valid.branches[0], anchor: { path: 0, index: 0 } }],
+    [{ ...valid.branches[0], anchor: { path: 0, index: 2 } }],
+    [{ ...valid.branches[0], anchor: { path: 0, index: 1.5 } }],
+    [{ ...valid.branches[0], anchor: { path: '0', index: 1 } }],
+    [{ ...valid.branches[0], anchor: { path: 1, index: 1 } }],
+    [...valid.branches, { anchor: { path: 1, index: 0 }, points: [point(5, 0, 4)] }],
+    [...valid.branches, { anchor: { path: 0, index: 1 }, points: [point(2, 0, -4)] }],
+  ]) {
+    assert.throws(() => parseRoute(JSON.stringify({ ...valid, branches: badBranches })));
+  }
+  assert.throws(() => parseRoute(JSON.stringify({ ...valid, version: 1 })), /Invalid route version/);
+});
+
+test('shares the 1,000-point limit across main and branch waypoints', () => {
+  const route = teeRoute(point(1, 0, 1));
+  route.points = Array.from({ length: 999 }, (_, index) => point(index, 0, 0));
+  assert.equal(parseRoute(JSON.stringify(route)).branches[0].points.length, 1);
+
+  route.branches[0].points.push(point(1, 0, 2));
+  assert.throws(() => parseRoute(JSON.stringify(route)), /Invalid route points/);
 });

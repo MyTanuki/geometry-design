@@ -8,7 +8,12 @@ const DEFAULT_AZIMUTH = Math.PI / 4;
 const DEFAULT_ELEVATION = Math.PI / 6;
 const ACCENT = '#55d8cb';
 const GOLD = '#f7bf62';
+const BRANCH_COLOR = '#b9a5fb';
 const REVERSAL_COLOR = '#ffaba0';
+const PIPE_PALETTES = [
+  ['#1d574f', '#398f87', '#a0ede4', '#52bcae', '#235951'],
+  ['#433569', '#7660ad', '#dfd5fb', '#a78dde', '#453568'],
+];
 const LENGTH_FORMAT = new Intl.NumberFormat('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const COORD_FORMAT = new Intl.NumberFormat('th-TH', { maximumFractionDigits: 4 });
 
@@ -19,8 +24,16 @@ const distance = (a, b) => length(difference(a, b));
 const samePoint = (a, b) => distance(a, b) < 1e-9;
 const validCoordinate = (value) => Number.isFinite(value) && Math.abs(value) <= COORD_LIMIT;
 const validDiameter = (value) => Number.isFinite(value) && value >= 1 && value <= 10_000;
+const keyOf = ({ path, index }) => `${path}:${index}`;
+const pointName = (path, index) => path ? `B${path}.${index}` : String(index + 1);
+const pathName = (path) => path ? `แขนง B${path}` : 'แนวหลัก';
 
-export function measureRoute(points) {
+function angleBetween([a, b, c], [x, y, z]) {
+  const crossLength = Math.hypot(b * z - c * y, c * x - a * z, a * y - b * x);
+  return Math.atan2(crossLength, a * x + b * y + c * z) * 180 / Math.PI;
+}
+
+export function measureRoute(points, junctions = new Map()) {
   let total = 0;
   const lengths = [];
   const bends = new Map();
@@ -35,7 +48,7 @@ export function measureRoute(points) {
     if (!segmentLength) continue;
 
     const [x, y, z] = vector.map((component) => component / segmentLength);
-    if (previousDirection) {
+    if (previousDirection && !junctions.has(index - 1)) {
       const [a, b, c] = previousDirection;
       const crossLength = Math.hypot(b * z - c * y, c * x - a * z, a * y - b * x);
       const dot = a * x + b * y + c * z;
@@ -49,6 +62,7 @@ export function measureRoute(points) {
   const unclassified = new Set();
   const mismatches = new Set();
   points.forEach(({ fittingAngle }, index) => {
+    if (junctions.has(index)) return;
     const angle = bends.get(index);
     if (fittingAngle === undefined) {
       if (angle !== undefined) unclassified.add(index);
@@ -62,20 +76,88 @@ export function measureRoute(points) {
   return { total, lengths, bends, bendCount: bends.size, reversals, fittingCounts, unclassified, mismatches };
 }
 
+export function measureNetwork(route) {
+  const paths = [{ points: route.points, junctions: new Map() }];
+  const total = { length: 0, segments: 0, bends: 0, reversals: 0, unclassified: 0, mismatches: 0, tees: 0, invalidTees: 0, fittingCounts: { 45: 0, 90: 0 } };
+  for (const branch of route.branches ?? []) {
+    const { path, index } = branch.anchor;
+    const parent = paths[path];
+    const origin = parent.points[index];
+    const before = difference(origin, parent.points[index - 1]);
+    const after = difference(origin, parent.points[index + 1]);
+    const outlet = difference(origin, branch.points[0]);
+    const runAngle = angleBetween(before, after);
+    const outletAngles = [angleBetween(before, outlet), angleBetween(after, outlet)];
+    const valid = 180 - runAngle <= FITTING_TOLERANCE + 1e-10 &&
+      outletAngles.every((angle) => Math.abs(angle - 90) <= FITTING_TOLERANCE + 1e-10);
+    parent.junctions.set(index, { valid, runAngle, outletAngles, path: paths.length });
+    total[valid ? 'tees' : 'invalidTees']++;
+    const { x, y, z } = origin;
+    paths.push({ anchor: branch.anchor, points: [{ x, y, z }, ...branch.points], junctions: new Map() });
+  }
+
+  for (const path of paths) {
+    const measured = measureRoute(path.points, path.junctions);
+    path.metrics = measured;
+    total.length += measured.total;
+    total.segments += measured.lengths.length;
+    total.bends += measured.bendCount;
+    total.reversals += measured.reversals.size;
+    total.unclassified += measured.unclassified.size;
+    total.mismatches += measured.mismatches.size;
+    for (const angle of FITTING_ANGLES) total.fittingCounts[angle] += measured.fittingCounts[angle];
+  }
+  return { paths, total };
+}
+
 export function parseRoute(input) {
   const route = JSON.parse(input);
-  if (route?.version !== 1 || !validDiameter(route.diameter) || !Array.isArray(route.points) || route.points.length > POINT_LIMIT) {
+  if (![1, 2].includes(route?.version) || !validDiameter(route.diameter)) {
     throw new Error('Invalid route');
   }
-  const points = route.points.map((point, index) => {
-    if (!point || ![point.x, point.y, point.z].every(validCoordinate)) throw new Error('Invalid point');
-    if (index && samePoint(route.points[index - 1], point)) throw new Error('Repeated adjacent point');
-    const { x, y, z, fittingAngle } = point;
-    if (fittingAngle === undefined) return { x, y, z };
-    if (!FITTING_ANGLES.includes(fittingAngle)) throw new Error('Invalid fitting angle');
-    return { x, y, z, fittingAngle };
+  let pointCount = 0;
+  function parsePoints(values, precedingPoint) {
+    if (!Array.isArray(values) || pointCount + values.length > POINT_LIMIT) throw new Error('Invalid route points');
+    pointCount += values.length;
+    return values.map((point, index) => {
+      if (!point || ![point.x, point.y, point.z].every(validCoordinate)) throw new Error('Invalid point');
+      const previous = index ? values[index - 1] : precedingPoint;
+      if (previous && samePoint(previous, point)) throw new Error('Repeated adjacent point');
+      const { x, y, z, fittingAngle } = point;
+      if (fittingAngle === undefined) return { x, y, z };
+      if (!FITTING_ANGLES.includes(fittingAngle)) throw new Error('Invalid fitting angle');
+      return { x, y, z, fittingAngle };
+    });
+  }
+
+  const points = parsePoints(route.points);
+  const result = { version: route.version, diameter: route.diameter, points };
+  if (route.version === 1) {
+    if (route.branches !== undefined) throw new Error('Invalid route version for branches');
+    return result;
+  }
+
+  if (!Array.isArray(route.branches) || !route.branches.length || route.branches.length > POINT_LIMIT - pointCount) {
+    throw new Error('Invalid branches');
+  }
+  const paths = [points];
+  const anchors = new Set();
+  result.branches = route.branches.map((branch) => {
+    const { path, index } = branch?.anchor ?? {};
+    const parent = Number.isInteger(path) && paths[path];
+    const anchor = { path, index };
+    const key = keyOf(anchor);
+    if (!parent || !Number.isInteger(index) || index <= 0 || index >= parent.length - 1 || anchors.has(key)) {
+      throw new Error('Invalid branch anchor');
+    }
+    const origin = parent[index];
+    const branchPoints = parsePoints(branch.points, origin);
+    if (!branchPoints.length) throw new Error('Empty branch');
+    anchors.add(key);
+    paths.push([origin, ...branchPoints]);
+    return { anchor, points: branchPoints };
   });
-  return { version: 1, diameter: route.diameter, points };
+  return result;
 }
 
 function extent(points, axis) {
@@ -135,6 +217,9 @@ function start() {
   const diameterInput = element('diameter');
   const fittingInput = element('fitting-angle');
   const fittingMessage = element('fitting-message');
+  const pathInput = element('active-path');
+  const branchButton = element('start-branch');
+  const branchMessage = element('branch-message');
   const updateButton = element('update-point');
   const undoButton = element('undo');
   const saveStatus = element('save-status');
@@ -142,8 +227,10 @@ function start() {
   const table = element('route-table');
   let route = { version: 1, diameter: 100, points: [] };
   const history = [];
-  let metrics;
-  let selected = -1;
+  let network;
+  let selected;
+  let activePath = 0;
+  let pendingBranch;
   let planDrag;
   let orbitDrag;
   let planFrame = { x: 0, y: 0, zoom: 1, spanX: 16, spanY: 16 };
@@ -171,120 +258,166 @@ function start() {
     }
   }
 
-  function selectPoint(index, keepDraft = false) {
-    selected = index;
-    const point = route.points[index];
+  function selectPoint(reference, keepDraft = false) {
+    selected = reference;
+    const point = reference && network.paths[reference.path].points[reference.index];
     if (point && !keepDraft) coordinateInputs.forEach((input, axis) => { input.value = point[['x', 'y', 'z'][axis]]; });
     updateButton.disabled = !point;
     renderSelectedFitting();
+    renderBranchButton();
     for (const row of table.rows) {
-      const active = Number(row.dataset.index) === selected;
+      const active = selected && Number(row.dataset.path) === selected.path && Number(row.dataset.index) === selected.index;
       row.toggleAttribute('data-selected', active);
-      row.querySelector('button').setAttribute('aria-pressed', String(active));
+      row.querySelector('button').setAttribute('aria-pressed', String(Boolean(active)));
     }
     draw();
   }
 
   function renderSelectedFitting() {
-    const point = route.points[selected];
-    const angle = metrics.bends.get(selected);
+    const path = selected && network.paths[selected.path];
+    const index = selected?.index;
+    const point = path?.points[index];
+    const junction = path?.junctions.get(index);
+    const angle = path?.metrics.bends.get(index);
     const isBend = angle !== undefined;
     const fittingAngle = point?.fittingAngle;
-    fittingInput.disabled = !isBend && fittingAngle === undefined;
+    fittingInput.disabled = Boolean(junction) || (!isBend && fittingAngle === undefined);
     for (const option of fittingInput.options) {
       option.disabled = option.value !== '' && !isBend;
     }
-    fittingInput.value = fittingAngle ?? '';
-    element('fitting-label').textContent = point ? `ข้อต่อที่จุด ${selected + 1}` : 'ข้อต่อที่จุดดัด';
+    fittingInput.value = junction ? '' : fittingAngle ?? '';
+    element('fitting-label').textContent = point ? `ข้อต่อที่จุด ${pointName(selected.path, index)}` : 'ข้อต่อที่จุดดัด';
 
     let detail = 'เลือกจุดดัดในตารางหรือบนผัง';
     if (isBend) detail = `มุมเปลี่ยนทิศ 3D ${COORD_FORMAT.format(angle)}°`;
-    else if (point) detail = metrics.reversals.has(selected) ? 'กลับทิศ 180°' : 'ไม่มีมุมดัด';
+    else if (point) detail = path.metrics.reversals.has(index) ? 'กลับทิศ 180°' : 'ไม่มีมุมดัด';
+    if (junction) {
+      const outletAngles = junction.outletAngles.map((angle) => `${COORD_FORMAT.format(angle)}°`).join(' / ');
+      detail = `${junction.valid ? 'สามทาง 90°' : 'ตรวจมุมสามทาง'} · แนวผ่าน ${COORD_FORMAT.format(junction.runAngle)}° · แขนง ${outletAngles}`;
+    }
 
-    const mismatch = metrics.mismatches.has(selected);
+    const mismatch = path?.metrics.mismatches.has(index);
     fittingMessage.textContent = mismatch ? `${detail} · ข้อต่อไม่ตรงมุม` : detail;
-    fittingMessage.toggleAttribute('data-error', mismatch);
+    fittingMessage.toggleAttribute('data-error', Boolean(mismatch || (junction && !junction.valid)));
+  }
+
+  function renderPathInput() {
+    const options = network.paths.map((path, index) => {
+      const label = path.anchor ? `${pathName(index)} จากจุด ${pointName(path.anchor.path, path.anchor.index)}` : pathName(index);
+      return new Option(label, index);
+    });
+    if (pendingBranch) options.push(new Option('แขนงใหม่', -1));
+    pathInput.replaceChildren(...options);
+    pathInput.value = pendingBranch ? -1 : activePath;
+    element('cancel-branch').hidden = !pendingBranch;
+  }
+
+  function renderBranchButton() {
+    const path = selected && network.paths[selected.path];
+    const index = selected?.index;
+    const junction = path?.junctions.get(index);
+    const interior = path && index > 0 && index < path.points.length - 1;
+    branchButton.disabled = Boolean(pendingBranch) || !interior || Boolean(junction);
+    if (pendingBranch) {
+      branchMessage.textContent = `เริ่มจากจุด ${pointName(pendingBranch.path, pendingBranch.index)} · วางจุดแรกของแขนง`;
+    } else if (junction) {
+      branchMessage.textContent = `จุด ${pointName(selected.path, index)} เชื่อมกับ${pathName(junction.path)}`;
+    } else {
+      branchMessage.textContent = 'เลือกจุดระหว่างท่อสองช่วงเพื่อเริ่มแขนง';
+    }
   }
 
   function renderMaterials() {
-    element('material-length').textContent = LENGTH_FORMAT.format(metrics.total);
+    const { total } = network;
+    element('material-length').textContent = LENGTH_FORMAT.format(total.length);
     element('material-diameter').textContent = COORD_FORMAT.format(route.diameter);
-    for (const angle of FITTING_ANGLES) element(`material-${angle}`).textContent = metrics.fittingCounts[angle];
-    element('material-unclassified').textContent = metrics.unclassified.size;
-    element('material-mismatches').textContent = metrics.mismatches.size;
-    element('material-reversals').textContent = metrics.reversals.size;
+    for (const angle of FITTING_ANGLES) element(`material-${angle}`).textContent = total.fittingCounts[angle];
+    element('material-unclassified').textContent = total.unclassified;
+    element('material-mismatches').textContent = total.mismatches;
+    element('material-reversals').textContent = total.reversals;
+    element('material-tees').textContent = total.tees;
+    element('material-invalid-tees').textContent = total.invalidTees;
   }
 
   function renderRoute(keepDraft = false) {
-    metrics = measureRoute(route.points);
-    element('total-length').textContent = LENGTH_FORMAT.format(metrics.total);
-    element('bend-count').textContent = metrics.bendCount;
-    element('reversal-count').hidden = !metrics.reversals.size;
-    element('reversal-count').textContent = `กลับทิศ 180° ${metrics.reversals.size} จุด`;
-    element('reversal-legend').hidden = !metrics.reversals.size;
-    element('segment-count').textContent = metrics.lengths.length;
+    network = measureNetwork(route);
+    const { paths, total } = network;
+    element('total-length').textContent = LENGTH_FORMAT.format(total.length);
+    element('bend-count').textContent = total.bends;
+    element('reversal-count').hidden = !total.reversals;
+    element('reversal-count').textContent = `กลับทิศ 180° ${total.reversals} จุด`;
+    element('reversal-legend').hidden = !total.reversals;
+    element('branch-legend').hidden = paths.length === 1;
+    element('segment-count').textContent = total.segments;
     element('empty').hidden = route.points.length > 0;
     undoButton.disabled = !history.length;
     diameterInput.value = route.diameter;
     renderMaterials();
+    renderPathInput();
 
-    table.replaceChildren(...route.points.map((point, index) => {
+    table.replaceChildren(...paths.flatMap(({ points, anchor, metrics, junctions }, path) => points.flatMap((point, index) => {
+      if (anchor && !index) return [];
       const row = document.createElement('tr');
+      row.dataset.path = path;
       row.dataset.index = index;
       const pointButton = document.createElement('button');
       pointButton.type = 'button';
       pointButton.className = 'point-button';
-      pointButton.textContent = index + 1;
+      const name = pointName(path, index);
+      pointButton.textContent = name;
       const angle = metrics.bends.get(index);
-      let description = `เลือกจุด ${index + 1}`;
+      const junction = junctions.get(index);
+      let description = `เลือกจุด ${name}`;
       if (angle !== undefined) description += ` เปลี่ยนทิศ ${COORD_FORMAT.format(angle)} องศา`;
       if (metrics.reversals.has(index)) description += ' กลับทิศ 180 องศา';
+      if (junction) description += junction.valid ? ' สามทาง 90 องศา' : ' ตรวจมุมสามทาง';
       pointButton.title = description;
       pointButton.setAttribute('aria-label', description);
       pointButton.classList.toggle('bend-number', angle !== undefined);
       pointButton.classList.toggle('reversal-number', metrics.reversals.has(index));
+      pointButton.classList.toggle('branch-number', Boolean((path && angle === undefined && !metrics.reversals.has(index)) || junction));
       pointButton.addEventListener('click', () => {
-        selectPoint(index);
-        announce(`เลือกจุด ${index + 1} แล้ว`);
+        selectPoint({ path, index });
+        announce(`เลือกจุด ${name} แล้ว`);
       });
       row.insertCell().append(pointButton);
       for (const value of [point.x, point.y, point.z]) row.insertCell().textContent = COORD_FORMAT.format(value);
       row.insertCell().textContent = index ? LENGTH_FORMAT.format(metrics.lengths[index - 1]) : '–';
       const angleCell = row.insertCell();
       angleCell.textContent = angle !== undefined ? `${COORD_FORMAT.format(angle)}°` : metrics.reversals.has(index) ? '180°' : '–';
-      if (metrics.mismatches.has(index)) {
+      if (junction) angleCell.textContent = 'สามทาง';
+      if (metrics.mismatches.has(index) || (junction && !junction.valid)) {
         const marker = document.createElement('span');
         marker.className = 'mismatch-marker';
         marker.textContent = ' ⚠';
-        marker.title = 'ข้อต่อไม่ตรงมุม';
+        marker.title = junction ? 'ตรวจมุมสามทาง' : 'ข้อต่อไม่ตรงมุม';
         marker.setAttribute('aria-label', marker.title);
         angleCell.append(marker);
       }
       return row;
-    }));
+    })));
     selectPoint(selected, keepDraft);
   }
 
-  function commit(next, index = selected, keepDraft = false) {
-    const pointsChanged = next.points !== route.points;
-    history.push({ route, selected });
+  function commit(next, reference = selected, keepDraft = false, path = activePath) {
+    history.push({ route, selected, activePath });
     if (history.length > 50) history.shift();
     route = next;
-    selected = index;
+    selected = reference;
+    activePath = path;
     persist();
-    if (pointsChanged) {
-      planDrag = undefined;
-      renderRoute(keepDraft);
-    } else {
-      renderMaterials();
-      undoButton.disabled = false;
-      drawOrbit();
-    }
+    planDrag = undefined;
+    renderRoute(keepDraft);
   }
 
-  function markerColor(index) {
+  function markerColor(path, index) {
+    const { metrics, junctions } = network.paths[path];
+    const junction = junctions.get(index);
+    if (junction) return junction.valid ? BRANCH_COLOR : REVERSAL_COLOR;
+    if (pendingBranch?.path === path && pendingBranch.index === index) return BRANCH_COLOR;
     if (metrics.bends.has(index)) return GOLD;
-    return metrics.reversals.has(index) ? REVERSAL_COLOR : ACCENT;
+    if (metrics.reversals.has(index)) return REVERSAL_COLOR;
+    return path ? BRANCH_COLOR : ACCENT;
   }
 
   function ensurePointInView(point) {
@@ -295,28 +428,51 @@ function start() {
     if (position.x < 12 || position.x > bounds.width - 12 || position.y < 12 || position.y > bounds.height - 12) fitPlan();
   }
 
-  function savePoint(point, index = route.points.length) {
+  function withUpdatedPoint(path, index, point) {
+    if (!path) {
+      const points = route.points.slice();
+      points[index] = point;
+      return { ...route, points };
+    }
+    const branches = route.branches.slice();
+    const branch = branches[path - 1];
+    const points = branch.points.slice();
+    points[index - 1] = point;
+    branches[path - 1] = { ...branch, points };
+    return { ...route, branches };
+  }
+
+  function savePoint(point, reference) {
     if (![point.x, point.y, point.z].every(validCoordinate)) {
       announce('กรอกพิกัด X, Y และ Z ระหว่าง −100,000 ถึง 100,000 เมตร', true);
       return;
     }
-    if (index >= POINT_LIMIT) {
+    const newBranch = !reference && pendingBranch;
+    const path = reference?.path ?? (newBranch ? network.paths.length : activePath);
+    const line = network.paths[path];
+    const index = reference?.index ?? (newBranch ? 1 : line.points.length);
+    const existing = line?.points[index];
+    const count = network.total.segments + Number(route.points.length > 0);
+    if (!existing && count >= POINT_LIMIT) {
       announce('แนวท่อมีจุดครบ 1,000 จุดแล้ว', true);
       return;
     }
-    const before = route.points[index - 1];
-    const after = route.points[index + 1];
-    if ((before && samePoint(before, point)) || (after && samePoint(after, point))) {
+    const before = newBranch ? network.paths[newBranch.path].points[newBranch.index] : line.points[index - 1];
+    const after = line?.points[index + 1];
+    const junction = line?.junctions.get(index);
+    const outlet = junction && network.paths[junction.path].points[1];
+    if ([before, after, outlet].some((neighbor) => neighbor && samePoint(neighbor, point))) {
       announce('พิกัดซ้ำกับจุดติดกัน กรุณาระบุพิกัดหรือระดับ Z ใหม่', true);
       return;
     }
-    const existing = route.points[index];
     if (existing && samePoint(existing, point)) return;
-    const points = route.points.slice();
-    points[index] = { ...existing, ...point };
-    commit({ ...route, points }, index);
+    const next = newBranch
+      ? { ...route, version: 2, branches: [...(route.branches ?? []), { anchor: newBranch, points: [point] }] }
+      : withUpdatedPoint(path, index, { ...existing, ...point });
+    if (newBranch) pendingBranch = undefined;
+    commit(next, { path, index }, false, reference ? activePath : path);
     ensurePointInView(point);
-    announce(`${existing ? 'แก้ไข' : 'เพิ่ม'}จุด ${index + 1} แล้ว`);
+    announce(`${existing ? 'แก้ไข' : 'เพิ่ม'}จุด ${pointName(path, index)} แล้ว`);
   }
 
   function pointFromForm() {
@@ -325,8 +481,9 @@ function start() {
   }
 
   function fitPlan() {
-    const [minX, maxX] = extent(route.points, 'x');
-    const [minY, maxY] = extent(route.points, 'y');
+    const points = network.paths.flatMap(({ points }) => points);
+    const [minX, maxX] = extent(points, 'x');
+    const [minY, maxY] = extent(points, 'y');
     planFrame = { x: (minX + maxX) / 2, y: (minY + maxY) / 2, zoom: 1, spanX: Math.max(8, maxX - minX), spanY: Math.max(8, maxY - minY) };
     if (!route.points.length) planFrame.spanX = planFrame.spanY = 16;
     drawPlan();
@@ -339,6 +496,42 @@ function start() {
       unproject: ({ x, y }) => ({ x: planFrame.x + (x - width / 2) / scale, y: planFrame.y - (y - height / 2) / scale }),
       step: gridStep(23 / scale),
     };
+  }
+
+  function drawnPaths() {
+    const dragged = planDrag?.moved && planDrag.reference;
+    return network.paths.map(({ anchor, points }, path) => {
+      if (!dragged) return points;
+      const direct = dragged.path === path;
+      const attached = anchor?.path === dragged.path && anchor.index === dragged.index;
+      if (!direct && !attached) return points;
+      const preview = points.slice();
+      preview[direct ? dragged.index : 0] = planDrag.point;
+      return preview;
+    });
+  }
+
+  function drawMarkers(context, markers, isPlan = false) {
+    for (const { point, path, index } of markers) {
+      const color = markerColor(path, index);
+      const junction = network.paths[path].junctions.get(index);
+      const text = `${pointName(path, index)}${junction ? ' · T' : ''}`;
+      const labelX = point.x + 10;
+      const labelY = point.y - 8;
+      if (selected?.path === path && selected.index === index) circle(context, point, isPlan ? 10 : 8, '#d9f6f3');
+      circle(context, point, isPlan ? 7 : 5.5, isPlan ? '#091724' : '#112a39');
+      circle(context, point, junction ? 5.5 : isPlan ? 4.5 : 3.5, color);
+      if (isPlan) {
+        context.fillStyle = '#091724';
+        context.fillRect(labelX - 2, labelY - 11, context.measureText(text).width + 4, 14);
+      }
+      label(context, text, labelX, labelY, isPlan || junction ? color : undefined);
+    }
+  }
+
+  function markersOf(paths) {
+    return paths.flatMap((points, path) => points.flatMap((point, index) =>
+      path && !index ? [] : [{ point, path, index }]));
   }
 
   function drawPlan() {
@@ -368,24 +561,27 @@ function start() {
     if (origin.x >= 0 && origin.x < width - 14) label(context, 'Y', origin.x + 7, 17);
     if (origin.x >= 0 && origin.x < width && origin.y >= 0 && origin.y < height) circle(context, origin, 2, '#819bab');
 
-    const points = route.points.map((point, index) => project(index === planDrag?.index && planDrag.moved ? planDrag.point : point));
-    for (let index = 1; index < points.length; index++) stroke(context, points[index - 1], points[index], ACCENT, 3);
-    points.forEach((point, index) => {
-      const color = markerColor(index);
-      if (selected === index) circle(context, point, 10, '#d9f6f3');
-      circle(context, point, 7, '#091724');
-      circle(context, point, 4.5, color);
-      const text = `${index + 1}`;
-      const labelX = point.x + 10;
-      const labelY = point.y - 8;
-      context.fillStyle = '#091724';
-      context.fillRect(labelX - 2, labelY - 11, context.measureText(text).width + 4, 14);
-      label(context, text, labelX, labelY, color);
+    const paths = drawnPaths().map((points) => points.map(project));
+    paths.forEach((points, path) => {
+      const color = path ? BRANCH_COLOR : ACCENT;
+      for (let index = 1; index < points.length; index++) stroke(context, points[index - 1], points[index], color, path === activePath ? 3 : 2);
     });
-    if (planDrag?.index === -1 && planDrag.moved) {
+    const markers = markersOf(paths);
+    if (selected) {
+      const selectedIndex = markers.findIndex(({ path, index }) => path === selected.path && index === selected.index);
+      if (selectedIndex >= 0) markers.push(...markers.splice(selectedIndex, 1));
+    }
+    drawMarkers(context, markers, true);
+    if (planDrag?.moved && !planDrag.reference) {
       const preview = project(planDrag.point);
-      if (points.length) stroke(context, points.at(-1), preview, '#416f72', 2);
-      circle(context, preview, 5, ACCENT);
+      const start = pendingBranch ? paths[pendingBranch.path][pendingBranch.index] : paths[activePath].at(-1);
+      const color = pendingBranch || activePath ? BRANCH_COLOR : ACCENT;
+      if (start) {
+        context.setLineDash([4, 4]);
+        stroke(context, start, preview, color, 2);
+        context.setLineDash([]);
+      }
+      circle(context, preview, 5, color);
     }
   }
 
@@ -420,20 +616,16 @@ function start() {
     };
   }
 
-  function drawPipe(context, a, b, diameter) {
+  function drawPipe(context, a, b, diameter, palette) {
     const projectedLength = Math.hypot(b.x - a.x, b.y - a.y);
     if (projectedLength < 1e-3) {
-      circle(context, a, diameter / 2, '#37857d');
+      circle(context, a, diameter / 2, palette[1]);
       return;
     }
     const normalX = (a.y - b.y) / projectedLength * diameter / 2;
     const normalY = (b.x - a.x) / projectedLength * diameter / 2;
     const gradient = context.createLinearGradient(a.x - normalX, a.y - normalY, a.x + normalX, a.y + normalY);
-    gradient.addColorStop(0, '#1d574f');
-    gradient.addColorStop(0.27, '#398f87');
-    gradient.addColorStop(0.48, '#a0ede4');
-    gradient.addColorStop(0.65, '#52bcae');
-    gradient.addColorStop(1, '#235951');
+    [0, 0.27, 0.48, 0.65, 1].forEach((offset, index) => gradient.addColorStop(offset, palette[index]));
     context.lineCap = 'round';
     stroke(context, a, b, '#0b302d', diameter + 2);
     stroke(context, a, b, gradient, diameter);
@@ -444,8 +636,8 @@ function start() {
     const surface = prepareCanvas(orbitCanvas);
     if (!surface) return;
     const { context, width, height } = surface;
-    const points = route.points.map((point, index) => index === planDrag?.index && planDrag.moved ? planDrag.point : point);
-    const { frame, scale, project } = orbitProjection(points, width, height);
+    const paths = drawnPaths();
+    const { frame, scale, project } = orbitProjection(paths.flat(), width, height);
     const { left, right, bottom, top, floor } = frame;
     const grid = gridStep(Math.max((right - left) / 12, (top - bottom) / 12, 18 / scale));
     const ground = (x, y) => project({ x, y, z: floor });
@@ -462,26 +654,24 @@ function start() {
     for (let index = Math.ceil(left / grid); index <= Math.floor(right / grid); index++) stroke(context, ground(index * grid, bottom), ground(index * grid, top), '#20384a');
     for (let index = Math.ceil(bottom / grid); index <= Math.floor(top / grid); index++) stroke(context, ground(left, index * grid), ground(right, index * grid), '#20384a');
 
-    const positions = points.map(project);
-    const feet = points.map((point) => ground(point.x, point.y));
+    const positions = paths.map((points) => points.map(project));
     context.setLineDash([3, 4]);
-    for (let index = 0; index < positions.length; index++) stroke(context, feet[index], positions[index], '#476279');
-    for (let index = 1; index < feet.length; index++) stroke(context, feet[index - 1], feet[index], '#37566a', 2);
+    paths.forEach((points, path) => {
+      const feet = points.map((point) => ground(point.x, point.y));
+      for (let index = path ? 1 : 0; index < feet.length; index++) stroke(context, feet[index], positions[path][index], '#476279');
+      for (let index = 1; index < feet.length; index++) stroke(context, feet[index - 1], feet[index], '#37566a', 2);
+    });
     context.setLineDash([]);
 
     const visualDiameter = Math.max(5, route.diameter / 1_000 * scale);
-    const segments = positions.slice(1).map((to, index) => ({ from: positions[index], to }));
+    const segments = positions.flatMap((points, path) =>
+      points.slice(1).map((to, index) => ({ from: points[index], to, palette: PIPE_PALETTES[Number(path > 0)] })));
     segments.sort((a, b) => b.from.depth + b.to.depth - a.from.depth - a.to.depth);
-    for (const { from, to } of segments) drawPipe(context, from, to, visualDiameter);
+    for (const { from, to, palette } of segments) drawPipe(context, from, to, visualDiameter, palette);
 
-    const markers = positions.map((point, index) => ({ point, index }));
+    const markers = markersOf(positions);
     markers.sort((a, b) => b.point.depth - a.point.depth);
-    for (const { point, index } of markers) {
-      if (index === selected) circle(context, point, 8, '#d9f6f3');
-      circle(context, point, 5.5, '#112a39');
-      circle(context, point, 3.5, markerColor(index));
-      label(context, `${index + 1}`, point.x + 10, point.y - 8);
-    }
+    drawMarkers(context, markers);
 
     const origin = { x: 35, y: height - 30 };
     const rotatedOrigin = project({ x: 0, y: 0, z: 0 });
@@ -514,46 +704,48 @@ function start() {
   }
 
   function findPoint({ view, position }) {
-    if (route.points[selected]) {
-      const point = view.project(route.points[selected]);
-      if (Math.hypot(point.x - position.x, point.y - position.y) <= 10) return selected;
-    }
-    return route.points.findLastIndex((point) => {
+    function withinTarget(point) {
       const pixel = view.project(point);
       return Math.hypot(pixel.x - position.x, pixel.y - position.y) <= 10;
-    });
+    }
+    if (selected && withinTarget(network.paths[selected.path].points[selected.index])) return selected;
+    for (let path = network.paths.length - 1; path >= 0; path--) {
+      const index = network.paths[path].points.findLastIndex((point, index) => (!path || index > 0) && withinTarget(point));
+      if (index >= 0) return { path, index };
+    }
   }
 
   planCanvas.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || planDrag) return;
     const pointer = planPointer(event);
-    const index = findPoint(pointer);
-    if (index >= 0) selectPoint(index);
-    planDrag = { pointerId: event.pointerId, index, start: pointer.position, moved: false };
+    const reference = findPoint(pointer);
+    if (reference) selectPoint(reference);
+    planDrag = { pointerId: event.pointerId, reference, start: pointer.position, moved: false };
     planCanvas.setPointerCapture(event.pointerId);
   });
   planCanvas.addEventListener('pointermove', (event) => {
     const pointer = planPointer(event);
     element('plan-position').textContent = `X ${COORD_FORMAT.format(pointer.x)}  Y ${COORD_FORMAT.format(pointer.y)}`;
     if (!planDrag) {
-      planCanvas.toggleAttribute('data-point', findPoint(pointer) >= 0);
+      planCanvas.toggleAttribute('data-point', Boolean(findPoint(pointer)));
       return;
     }
     if (planDrag.pointerId !== event.pointerId) return;
     planDrag.moved ||= Math.hypot(pointer.position.x - planDrag.start.x, pointer.position.y - planDrag.start.y) >= 3;
     if (!planDrag.moved) return;
-    const point = route.points[planDrag.index];
+    const reference = planDrag.reference;
+    const point = reference && network.paths[reference.path].points[reference.index];
     planDrag.point = { x: pointer.x, y: pointer.y, z: point ? point.z : coordinateInputs[2].valueAsNumber };
     draw();
   });
   planCanvas.addEventListener('pointerup', (event) => {
     if (event.pointerId !== planDrag?.pointerId) return;
-    const { index, moved } = planDrag;
+    const { reference, moved } = planDrag;
     planDrag = undefined;
     const { x, y } = planPointer(event);
-    if (index === -1) savePoint({ x, y, z: coordinateInputs[2].valueAsNumber });
-    else if (moved) savePoint({ x, y, z: route.points[index].z }, index);
-    else announce(`เลือกจุด ${index + 1} แล้ว`);
+    if (!reference) savePoint({ x, y, z: coordinateInputs[2].valueAsNumber });
+    else if (moved) savePoint({ x, y, z: network.paths[reference.path].points[reference.index].z }, reference);
+    else announce(`เลือกจุด ${pointName(reference.path, reference.index)} แล้ว`);
     draw();
   });
   planCanvas.addEventListener('lostpointercapture', () => {
@@ -609,7 +801,32 @@ function start() {
     savePoint(pointFromForm());
   });
   updateButton.addEventListener('click', () => {
-    if (coordinateForm.reportValidity()) savePoint(pointFromForm(), selected);
+    if (selected && coordinateForm.reportValidity()) savePoint(pointFromForm(), selected);
+  });
+  branchButton.addEventListener('click', () => {
+    if (branchButton.disabled) return;
+    pendingBranch = selected;
+    renderPathInput();
+    renderBranchButton();
+    draw();
+    announce('วางจุดบนผังหรือกรอก X, Y, Z เพื่อเริ่มแขนง');
+  });
+  element('cancel-branch').addEventListener('click', () => {
+    pendingBranch = undefined;
+    renderPathInput();
+    renderBranchButton();
+    draw();
+    announce('ยกเลิกแขนงใหม่แล้ว');
+  });
+  pathInput.addEventListener('change', () => {
+    const path = Number(pathInput.value);
+    if (!network.paths[path]) return;
+    pendingBranch = undefined;
+    activePath = path;
+    const index = network.paths[path].points.length - 1;
+    renderPathInput();
+    selectPoint(index >= 0 ? { path, index } : null);
+    announce(`กำลังเพิ่มจุดใน${pathName(path)}`);
   });
   diameterInput.addEventListener('change', () => {
     const diameter = diameterInput.valueAsNumber;
@@ -619,26 +836,27 @@ function start() {
       return;
     }
     if (diameter === route.diameter) return;
-    commit({ ...route, diameter });
+    commit({ ...route, diameter }, selected, true);
     announce('อัปเดตเส้นผ่านศูนย์กลางแล้ว');
   });
   fittingInput.addEventListener('change', () => {
-    const points = route.points.slice();
-    const { x, y, z, fittingAngle: previousAngle } = points[selected];
+    if (fittingInput.disabled) return;
+    const { path, index } = selected;
+    const { x, y, z, fittingAngle: previousAngle } = network.paths[path].points[index];
     const fittingAngle = Number(fittingInput.value) || undefined;
     if (fittingAngle === previousAngle) return;
 
     const point = { x, y, z };
     if (fittingAngle !== undefined) point.fittingAngle = fittingAngle;
-    points[selected] = point;
-    commit({ ...route, points }, selected, true);
+    commit(withUpdatedPoint(path, index, point), selected, true);
   });
 
   undoButton.addEventListener('click', () => {
     const previous = history.pop();
     if (!previous) return;
     planDrag = undefined;
-    ({ route, selected } = previous);
+    pendingBranch = undefined;
+    ({ route, selected, activePath } = previous);
     persist();
     renderRoute();
     fitPlan();
@@ -662,7 +880,9 @@ function start() {
       return;
     }
     if (sequence !== importSequence) return;
-    commit(next, next.points.length - 1);
+    pendingBranch = undefined;
+    const index = next.points.length - 1;
+    commit(next, index >= 0 ? { path: 0, index } : null, false, 0);
     fitPlan();
     announce('เปิดแนวท่อแล้ว กด “ย้อนกลับ” เพื่อกลับไปยังแนวท่อก่อนหน้า');
   });

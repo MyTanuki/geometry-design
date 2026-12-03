@@ -62,13 +62,20 @@
           </div>
         </header>
         <canvas id="orbit-canvas" tabindex="0" aria-label="มุมมองแนวท่อ 3D ลากหรือกดปุ่มลูกศรเพื่อหมุนมุมมอง"></canvas>
-        <footer class="panel-foot"><span><i class="legend-dot"></i> จุดดัด</span><span id="reversal-legend" hidden><i class="legend-dot reversal-dot"></i> กลับทิศ 180°</span><span>ลากเพื่อหมุน</span></footer>
+        <footer class="panel-foot"><span><i class="legend-dot"></i> จุดดัด</span><span id="reversal-legend" hidden><i class="legend-dot reversal-dot"></i> กลับทิศ 180°</span><span id="branch-legend" hidden><i class="legend-dot branch-dot"></i> แขนง / สามทาง (T)</span><span>ลากเพื่อหมุน</span></footer>
       </section>
 
       <aside class="panel route-panel" aria-labelledby="route-heading">
         <header class="panel-head"><div><h2 id="route-heading">จุดบนแนวท่อ</h2><p>พิกัดจากจุดอ้างอิง (0, 0, 0)</p></div></header>
         <div class="route-form-wrap">
-          <label class="diameter-field">เส้นผ่านศูนย์กลางภายนอก (มม.) <input id="diameter" type="number" min="1" max="10000" value="100" step="any"></label>
+          <label class="diameter-field">เส้นผ่านศูนย์กลางภายนอกทุกแนว (มม.) <input id="diameter" type="number" min="1" max="10000" value="100" step="any"></label>
+          <div class="branch-controls">
+            <label for="active-path">เพิ่มจุดใน</label>
+            <select id="active-path"></select>
+            <button type="button" id="start-branch" aria-describedby="branch-message" disabled>เริ่มแขนงสามทาง</button>
+            <button type="button" id="cancel-branch" hidden>ยกเลิกแขนงใหม่</button>
+            <p id="branch-message">เลือกจุดระหว่างท่อสองช่วงเพื่อเริ่มแขนง</p>
+          </div>
           <form id="coordinate-form" aria-describedby="route-message">
             <div class="coords">
               <label>X (ม.)<input id="point-x" type="number" min="-100000" max="100000" step="any" value="0" required></label>
@@ -108,13 +115,15 @@
         <div><dt>ท่อตามแนวแกน · OD <output id="material-diameter">100</output> มม.</dt><dd><output id="material-length">0.00</output> ม.</dd></div>
         <div><dt>ข้องอ 45°</dt><dd><output id="material-45">0</output> ชิ้น</dd></div>
         <div><dt>ข้องอ 90°</dt><dd><output id="material-90">0</output> ชิ้น</dd></div>
+        <div><dt>สามทาง 90° ขนาดเท่ากัน</dt><dd><output id="material-tees">0</output> ชิ้น</dd></div>
       </dl>
       <dl class="material-review">
         <div><dt>จุดดัดที่ยังไม่ระบุข้อต่อ</dt><dd><output id="material-unclassified">0</output> จุด</dd></div>
         <div><dt>ข้อต่อไม่ตรงมุม</dt><dd><output id="material-mismatches">0</output> จุด</dd></div>
         <div><dt>กลับทิศ 180°</dt><dd><output id="material-reversals">0</output> จุด</dd></div>
+        <div><dt>สามทางที่ต้องตรวจมุม</dt><dd><output id="material-invalid-tees">0</output> จุด</dd></div>
       </dl>
-      <p class="estimate-note">นับเฉพาะข้องอที่เลือกและต่างจากมุม 3D ไม่เกิน 0.01° ความยาวรวมใช้เส้นตรงระหว่างจุดก่อนหักหรือเผื่อระยะของข้อต่อ</p>
+      <p class="estimate-note">ข้องอนับตามที่เลือกเมื่อมุม 3D ตรงกันภายใน 0.01° สามทางนับเมื่อแนวผ่านตรง 180° และแขนงตั้งฉากกับท่อทั้งสองด้านภายใน 0.01° ใช้เส้นผ่านศูนย์กลางเดียวกันทุกแนว ความยาวรวมคิดตามแนวแกนทุกช่วงก่อนหักหรือเผื่อระยะของข้อต่อ</p>
     </section>
   </main>
   <script type="module" src="./pipe3d.js"></script>

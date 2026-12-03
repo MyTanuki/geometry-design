@@ -11,7 +11,17 @@ ScaleSketch is a standalone, local-first 2D geometry sketching web app. It is in
 - Supports exact X/Y entry, numeric property editing, pan/zoom, undo/redo, and keyboard shortcuts.
 - Autosaves locally and imports/exports JSON. SVG and PNG exports include dimensions; SVG includes a physical verification bar.
 - Adapts to narrow screens while keeping exact-coordinate entry accessible.
-- Includes a separate 3D pipe-route estimator: click or drag in the plan, enter X/Y/Z in metres, rotate the 3D view, and save or load pipe routes as JSON. Select a bend in the point table or plan, then assign a 45° or 90° elbow. The materials estimate reports outside diameter, straight centreline length, validated elbows, unassigned bends, angle mismatches, and 180° reversals. An assigned elbow counts when it matches the 3D change in travel direction within 0.01°. Edits retain the assigned elbow for review if the angle changes. JSON and browser autosave preserve assignments, and earlier route files open with no assignments. Length does not include fitting takeoffs or bend allowances.
+- Includes a separate 3D pipe-route estimator. Click or drag in the plan, enter X/Y/Z in metres, and rotate the 3D view. Select a bend in the point table or plan, then assign a 45° or 90° elbow. An assigned elbow counts when it matches the 3D change in travel direction within 0.01°. Edits retain the assignment for review if the angle changes.
+
+### Pipe branches and materials
+
+1. Select a point between two segments in the plan or point table and click **เริ่มแขนงสามทาง**. Each point can host one outgoing branch.
+2. Place the first branch waypoint on the plan or enter X/Y/Z and click **เพิ่มจุด**. Use coordinate entry for a vertical segment whose endpoints share X/Y. Waypoints can be added to the new branch in the same way. Branch and waypoint IDs, such as B1 and B1.1, appear on both views and in the point table.
+3. Use **เพิ่มจุดใน** to switch where new points are added. Edit any point by selecting it. Moving a tee point moves the start of its attached branch. **ย้อนกลับ** restores the previous route, including the branches.
+
+The estimate adds the centreline length of every segment across the main and branch routes. It counts an equal-size 90° tee when the two segments of the parent route are straight through (180°) and the first branch segment is perpendicular to both in 3D, within 0.01°. Junctions outside this tolerance are flagged for review. A branch junction uses the tee checks in place of elbow classification. All paths share the outside diameter, and the quantities use centreline lengths before fitting takeoffs or bend allowances.
+
+JSON export and browser autosave preserve the branch connections and fitting assignments. Existing version 1 files open normally, and routes with branches are saved as version 2.
 
 ## Run locally
 
