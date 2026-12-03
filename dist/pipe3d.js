@@ -1,5 +1,7 @@
 const COORD_LIMIT = 100_000;
 const POINT_LIMIT = 1_000;
+const FITTING_ANGLES = [45, 90];
+const FITTING_TOLERANCE = 0.01;
 const STORAGE_KEY = 'scalesketch.pipe3d.v1';
 const FIT_PADDING = 48;
 const DEFAULT_AZIMUTH = Math.PI / 4;
@@ -43,7 +45,21 @@ export function measureRoute(points) {
     previousDirection = [x, y, z];
   }
 
-  return { total, lengths, bends, bendCount: bends.size, reversals };
+  const fittingCounts = { 45: 0, 90: 0 };
+  const unclassified = new Set();
+  const mismatches = new Set();
+  points.forEach(({ fittingAngle }, index) => {
+    const angle = bends.get(index);
+    if (fittingAngle === undefined) {
+      if (angle !== undefined) unclassified.add(index);
+    } else if (angle !== undefined && FITTING_ANGLES.includes(fittingAngle) &&
+        Math.abs(angle - fittingAngle) <= FITTING_TOLERANCE + 1e-10) {
+      fittingCounts[fittingAngle]++;
+    } else {
+      mismatches.add(index);
+    }
+  });
+  return { total, lengths, bends, bendCount: bends.size, reversals, fittingCounts, unclassified, mismatches };
 }
 
 export function parseRoute(input) {
@@ -54,7 +70,10 @@ export function parseRoute(input) {
   const points = route.points.map((point, index) => {
     if (!point || ![point.x, point.y, point.z].every(validCoordinate)) throw new Error('Invalid point');
     if (index && samePoint(route.points[index - 1], point)) throw new Error('Repeated adjacent point');
-    return { x: point.x, y: point.y, z: point.z };
+    const { x, y, z, fittingAngle } = point;
+    if (fittingAngle === undefined) return { x, y, z };
+    if (!FITTING_ANGLES.includes(fittingAngle)) throw new Error('Invalid fitting angle');
+    return { x, y, z, fittingAngle };
   });
   return { version: 1, diameter: route.diameter, points };
 }
@@ -114,6 +133,8 @@ function start() {
   const coordinateForm = element('coordinate-form');
   const coordinateInputs = ['point-x', 'point-y', 'point-z'].map(element);
   const diameterInput = element('diameter');
+  const fittingInput = element('fitting-angle');
+  const fittingMessage = element('fitting-message');
   const updateButton = element('update-point');
   const undoButton = element('undo');
   const saveStatus = element('save-status');
@@ -150,11 +171,12 @@ function start() {
     }
   }
 
-  function selectPoint(index) {
+  function selectPoint(index, keepDraft = false) {
     selected = index;
     const point = route.points[index];
-    if (point) coordinateInputs.forEach((input, axis) => { input.value = point[['x', 'y', 'z'][axis]]; });
+    if (point && !keepDraft) coordinateInputs.forEach((input, axis) => { input.value = point[['x', 'y', 'z'][axis]]; });
     updateButton.disabled = !point;
+    renderSelectedFitting();
     for (const row of table.rows) {
       const active = Number(row.dataset.index) === selected;
       row.toggleAttribute('data-selected', active);
@@ -163,7 +185,37 @@ function start() {
     draw();
   }
 
-  function renderRoute() {
+  function renderSelectedFitting() {
+    const point = route.points[selected];
+    const angle = metrics.bends.get(selected);
+    const isBend = angle !== undefined;
+    const fittingAngle = point?.fittingAngle;
+    fittingInput.disabled = !isBend && fittingAngle === undefined;
+    for (const option of fittingInput.options) {
+      option.disabled = option.value !== '' && !isBend;
+    }
+    fittingInput.value = fittingAngle ?? '';
+    element('fitting-label').textContent = point ? `ข้อต่อที่จุด ${selected + 1}` : 'ข้อต่อที่จุดดัด';
+
+    let detail = 'เลือกจุดดัดในตารางหรือบนผัง';
+    if (isBend) detail = `มุมเปลี่ยนทิศ 3D ${COORD_FORMAT.format(angle)}°`;
+    else if (point) detail = metrics.reversals.has(selected) ? 'กลับทิศ 180°' : 'ไม่มีมุมดัด';
+
+    const mismatch = metrics.mismatches.has(selected);
+    fittingMessage.textContent = mismatch ? `${detail} · ข้อต่อไม่ตรงมุม` : detail;
+    fittingMessage.toggleAttribute('data-error', mismatch);
+  }
+
+  function renderMaterials() {
+    element('material-length').textContent = LENGTH_FORMAT.format(metrics.total);
+    element('material-diameter').textContent = COORD_FORMAT.format(route.diameter);
+    for (const angle of FITTING_ANGLES) element(`material-${angle}`).textContent = metrics.fittingCounts[angle];
+    element('material-unclassified').textContent = metrics.unclassified.size;
+    element('material-mismatches').textContent = metrics.mismatches.size;
+    element('material-reversals').textContent = metrics.reversals.size;
+  }
+
+  function renderRoute(keepDraft = false) {
     metrics = measureRoute(route.points);
     element('total-length').textContent = LENGTH_FORMAT.format(metrics.total);
     element('bend-count').textContent = metrics.bendCount;
@@ -174,6 +226,7 @@ function start() {
     element('empty').hidden = route.points.length > 0;
     undoButton.disabled = !history.length;
     diameterInput.value = route.diameter;
+    renderMaterials();
 
     table.replaceChildren(...route.points.map((point, index) => {
       const row = document.createElement('tr');
@@ -197,12 +250,22 @@ function start() {
       row.insertCell().append(pointButton);
       for (const value of [point.x, point.y, point.z]) row.insertCell().textContent = COORD_FORMAT.format(value);
       row.insertCell().textContent = index ? LENGTH_FORMAT.format(metrics.lengths[index - 1]) : '–';
+      const angleCell = row.insertCell();
+      angleCell.textContent = angle !== undefined ? `${COORD_FORMAT.format(angle)}°` : metrics.reversals.has(index) ? '180°' : '–';
+      if (metrics.mismatches.has(index)) {
+        const marker = document.createElement('span');
+        marker.className = 'mismatch-marker';
+        marker.textContent = ' ⚠';
+        marker.title = 'ข้อต่อไม่ตรงมุม';
+        marker.setAttribute('aria-label', marker.title);
+        angleCell.append(marker);
+      }
       return row;
     }));
-    selectPoint(selected);
+    selectPoint(selected, keepDraft);
   }
 
-  function commit(next, index = selected) {
+  function commit(next, index = selected, keepDraft = false) {
     const pointsChanged = next.points !== route.points;
     history.push({ route, selected });
     if (history.length > 50) history.shift();
@@ -211,8 +274,9 @@ function start() {
     persist();
     if (pointsChanged) {
       planDrag = undefined;
-      renderRoute();
+      renderRoute(keepDraft);
     } else {
+      renderMaterials();
       undoButton.disabled = false;
       drawOrbit();
     }
@@ -249,7 +313,7 @@ function start() {
     const existing = route.points[index];
     if (existing && samePoint(existing, point)) return;
     const points = route.points.slice();
-    points[index] = point;
+    points[index] = { ...existing, ...point };
     commit({ ...route, points }, index);
     ensurePointInView(point);
     announce(`${existing ? 'แก้ไข' : 'เพิ่ม'}จุด ${index + 1} แล้ว`);
@@ -558,6 +622,18 @@ function start() {
     commit({ ...route, diameter });
     announce('อัปเดตเส้นผ่านศูนย์กลางแล้ว');
   });
+  fittingInput.addEventListener('change', () => {
+    const points = route.points.slice();
+    const { x, y, z, fittingAngle: previousAngle } = points[selected];
+    const fittingAngle = Number(fittingInput.value) || undefined;
+    if (fittingAngle === previousAngle) return;
+
+    const point = { x, y, z };
+    if (fittingAngle !== undefined) point.fittingAngle = fittingAngle;
+    points[selected] = point;
+    commit({ ...route, points }, selected, true);
+  });
+
   undoButton.addEventListener('click', () => {
     const previous = history.pop();
     if (!previous) return;

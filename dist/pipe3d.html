@@ -68,7 +68,7 @@
       <aside class="panel route-panel" aria-labelledby="route-heading">
         <header class="panel-head"><div><h2 id="route-heading">จุดบนแนวท่อ</h2><p>พิกัดจากจุดอ้างอิง (0, 0, 0)</p></div></header>
         <div class="route-form-wrap">
-          <label class="diameter-field">เส้นผ่านศูนย์กลาง (มม.) <input id="diameter" type="number" min="1" max="10000" value="100" step="any"></label>
+          <label class="diameter-field">เส้นผ่านศูนย์กลางภายนอก (มม.) <input id="diameter" type="number" min="1" max="10000" value="100" step="any"></label>
           <form id="coordinate-form" aria-describedby="route-message">
             <div class="coords">
               <label>X (ม.)<input id="point-x" type="number" min="-100000" max="100000" step="any" value="0" required></label>
@@ -81,18 +81,41 @@
             </div>
           </form>
           <p id="route-message" role="status" class="route-message">คลิกบนผังเพื่อเพิ่มจุดที่ระดับ Z ตามช่องกรอก</p>
+          <div class="fitting-field">
+            <label id="fitting-label" for="fitting-angle">ข้อต่อที่จุดดัด</label>
+            <select id="fitting-angle" aria-describedby="fitting-message" disabled>
+              <option value="">ยังไม่ระบุ</option>
+              <option value="45">ข้องอ 45°</option>
+              <option value="90">ข้องอ 90°</option>
+            </select>
+            <p id="fitting-message" role="status">เลือกจุดดัดในตารางหรือบนผัง</p>
+          </div>
         </div>
         <div class="table-wrap">
           <table>
-            <caption class="sr-only">พิกัดและความยาวจากจุดก่อนหน้า หน่วยเมตร</caption>
-            <thead><tr><th scope="col">จุด</th><th scope="col">X</th><th scope="col">Y</th><th scope="col">Z</th><th scope="col">ช่วง (ม.)</th></tr></thead>
+            <caption class="sr-only">พิกัดและความยาวจากจุดก่อนหน้า หน่วยเมตร และมุมเปลี่ยนทิศ 3D</caption>
+            <thead><tr><th scope="col">จุด</th><th scope="col">X</th><th scope="col">Y</th><th scope="col">Z</th><th scope="col">ช่วง (ม.)</th><th scope="col">มุม 3D</th></tr></thead>
             <tbody id="route-table"></tbody>
           </table>
           <p id="empty" class="empty">เริ่มบนผังหรือกรอกพิกัดจุดแรก</p>
         </div>
-        <p class="estimate-note">ระยะรวมใช้เส้นตรง 3D ระหว่างจุด ค่านี้ยังไม่รวมระยะเผื่อรัศมีดัดและข้อต่อ</p>
       </aside>
     </div>
+
+    <section class="panel materials-panel" aria-labelledby="materials-heading">
+      <header class="panel-head"><h2 id="materials-heading">รายการวัสดุโดยประมาณ</h2></header>
+      <dl class="material-quantities">
+        <div><dt>ท่อตามแนวแกน · OD <output id="material-diameter">100</output> มม.</dt><dd><output id="material-length">0.00</output> ม.</dd></div>
+        <div><dt>ข้องอ 45°</dt><dd><output id="material-45">0</output> ชิ้น</dd></div>
+        <div><dt>ข้องอ 90°</dt><dd><output id="material-90">0</output> ชิ้น</dd></div>
+      </dl>
+      <dl class="material-review">
+        <div><dt>จุดดัดที่ยังไม่ระบุข้อต่อ</dt><dd><output id="material-unclassified">0</output> จุด</dd></div>
+        <div><dt>ข้อต่อไม่ตรงมุม</dt><dd><output id="material-mismatches">0</output> จุด</dd></div>
+        <div><dt>กลับทิศ 180°</dt><dd><output id="material-reversals">0</output> จุด</dd></div>
+      </dl>
+      <p class="estimate-note">นับเฉพาะข้องอที่เลือกและต่างจากมุม 3D ไม่เกิน 0.01° ความยาวรวมใช้เส้นตรงระหว่างจุดก่อนหักหรือเผื่อระยะของข้อต่อ</p>
+    </section>
   </main>
   <script type="module" src="./pipe3d.js"></script>
 </body>

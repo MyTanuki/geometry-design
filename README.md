@@ -11,7 +11,7 @@ ScaleSketch is a standalone, local-first 2D geometry sketching web app. It is in
 - Supports exact X/Y entry, numeric property editing, pan/zoom, undo/redo, and keyboard shortcuts.
 - Autosaves locally and imports/exports JSON. SVG and PNG exports include dimensions; SVG includes a physical verification bar.
 - Adapts to narrow screens while keeping exact-coordinate entry accessible.
-- Includes a separate 3D pipe-route estimator: click or drag in the plan, enter X/Y/Z in metres, rotate the 3D view, and save or load pipe routes as JSON. Lengths are straight centreline estimates; bends are counted by direction changes, while 180-degree reversals are flagged separately. Branches, actual fitting catalogues and bend allowances are not included.
+- Includes a separate 3D pipe-route estimator: click or drag in the plan, enter X/Y/Z in metres, rotate the 3D view, and save or load pipe routes as JSON. Select a bend in the point table or plan, then assign a 45° or 90° elbow. The materials estimate reports outside diameter, straight centreline length, validated elbows, unassigned bends, angle mismatches, and 180° reversals. An assigned elbow counts when it matches the 3D change in travel direction within 0.01°. Edits retain the assigned elbow for review if the angle changes. JSON and browser autosave preserve assignments, and earlier route files open with no assignments. Length does not include fitting takeoffs or bend allowances.
 
 ## Run locally
 
