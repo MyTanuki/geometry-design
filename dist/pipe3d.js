@@ -16,6 +16,7 @@ const PIPE_PALETTES = [
 ];
 const LENGTH_FORMAT = new Intl.NumberFormat('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const COORD_FORMAT = new Intl.NumberFormat('th-TH', { maximumFractionDigits: 4 });
+const formatSegmentLength = (meters) => meters > 0 && meters < 0.01 ? '<0.01' : LENGTH_FORMAT.format(meters);
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const difference = (a, b) => [b.x - a.x, b.y - a.y, b.z - a.z];
@@ -208,10 +209,33 @@ function label(context, text, x, y, color = '#b4c6d7') {
   context.fillText(text, x, y);
 }
 
+function visibleSegmentMidpoint(from, to, width, height) {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  let start = 0;
+  let end = 1;
+  // Restrict the segment parameter to the interval inside both canvas axes.
+  for (const [origin, delta, edge] of [[from.x, dx, width], [from.y, dy, height]]) {
+    if (delta === 0) {
+      if (origin < 0 || origin > edge) return;
+      continue;
+    }
+    const near = -origin / delta;
+    const far = (edge - origin) / delta;
+    start = Math.max(start, Math.min(near, far));
+    end = Math.min(end, Math.max(near, far));
+  }
+  if (end < start) return;
+  const middle = (start + end) / 2;
+  return { x: from.x + dx * middle, y: from.y + dy * middle };
+}
+
 function start() {
   const element = (id) => document.getElementById(id);
   const planCanvas = element('plan-canvas');
   const orbitCanvas = element('orbit-canvas');
+  const dimensionToggle = element('show-dimensions');
+  const dimensionOverflow = element('dimension-overflow');
   const coordinateForm = element('coordinate-form');
   const coordinateInputs = ['point-x', 'point-y', 'point-z'].map(element);
   const diameterInput = element('diameter');
@@ -358,6 +382,7 @@ function start() {
     renderMaterials();
     renderPathInput();
 
+    const diameter = COORD_FORMAT.format(route.diameter);
     table.replaceChildren(...paths.flatMap(({ points, anchor, metrics, junctions }, path) => points.flatMap((point, index) => {
       if (anchor && !index) return [];
       const row = document.createElement('tr');
@@ -385,7 +410,8 @@ function start() {
       });
       row.insertCell().append(pointButton);
       for (const value of [point.x, point.y, point.z]) row.insertCell().textContent = COORD_FORMAT.format(value);
-      row.insertCell().textContent = index ? LENGTH_FORMAT.format(metrics.lengths[index - 1]) : '–';
+      row.insertCell().textContent = index ? formatSegmentLength(metrics.lengths[index - 1]) : '–';
+      row.insertCell().textContent = index ? diameter : '–';
       const angleCell = row.insertCell();
       angleCell.textContent = angle !== undefined ? `${COORD_FORMAT.format(angle)}°` : metrics.reversals.has(index) ? '180°' : '–';
       if (junction) angleCell.textContent = 'สามทาง';
@@ -636,6 +662,70 @@ function start() {
     context.lineCap = 'butt';
   }
 
+  function drawDimensions({ context, width, height }, paths, segments, markers, visualDiameter) {
+    const occupied = [{ left: 5, top: height - 58, right: 67, bottom: height }];
+    for (const { point: { x, y }, path, index } of markers) {
+      const name = pointName(path, index);
+      const text = network.paths[path].junctions.has(index) ? `${name} · T` : name;
+      occupied.push({ left: x - 11, top: y - 21, right: x + 13 + context.measureText(text).width, bottom: y + 11 });
+    }
+    const diameter = COORD_FORMAT.format(route.diameter);
+    const badgeHeight = 24;
+    const margin = 6;
+    let shown = 0;
+    context.save();
+    context.font = '600 12px Segoe UI, Leelawadee UI, sans-serif';
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    // Start with segments nearest the viewer when projected spans compete for space.
+    for (let segment = segments.length - 1; segment >= 0; segment--) {
+      const { from, to, path, index } = segments[segment];
+      const midpoint = visibleSegmentMidpoint(from, to, width, height);
+      if (!midpoint) continue;
+      const meters = distance(paths[path][index], paths[path][index + 1]);
+      const text = `${formatSegmentLength(meters)} ม. · OD ${diameter} มม.`;
+      const badgeWidth = Math.ceil(context.measureText(text).width) + 16;
+      if (badgeWidth + 2 * margin > width || badgeHeight + 2 * margin > height) continue;
+
+      const dx = to.x - from.x;
+      const dy = to.y - from.y;
+      const projectedLength = Math.hypot(dx, dy);
+      const nx = projectedLength < 2 ? 0 : -dy / projectedLength;
+      const ny = projectedLength < 2 ? -1 : dx / projectedLength;
+      const offset = visualDiameter / 2 + 8 + (Math.abs(nx) * badgeWidth + Math.abs(ny) * badgeHeight) / 2;
+      const outer = offset + 30;
+      const offsets = [[offset, 0], [-offset, 0], [outer, 0], [-outer, 0],
+        [offset, 30], [-offset, 30], [offset, -30], [-offset, -30],
+        [outer, 30], [-outer, 30], [outer, -30], [-outer, -30],
+        [offset, 60], [-offset, 60], [offset, -60], [-offset, -60]];
+      for (const [normal, tangent] of offsets) {
+        const left = clamp(midpoint.x + nx * normal - ny * tangent - badgeWidth / 2, margin, width - margin - badgeWidth);
+        const top = clamp(midpoint.y + ny * normal + nx * tangent - badgeHeight / 2, margin, height - margin - badgeHeight);
+        const right = left + badgeWidth;
+        const bottom = top + badgeHeight;
+        if (occupied.some((box) => left < box.right + 3 && right > box.left - 3 &&
+          top < box.bottom + 3 && bottom > box.top - 3)) continue;
+
+        const color = path ? BRANCH_COLOR : ACCENT;
+        const badgeEdge = { x: clamp(midpoint.x, left, right), y: clamp(midpoint.y, top, bottom) };
+        stroke(context, midpoint, badgeEdge, color);
+        circle(context, midpoint, 2, color);
+        context.beginPath();
+        context.roundRect(left, top, badgeWidth, badgeHeight, 5);
+        context.fillStyle = '#102231';
+        context.fill();
+        context.strokeStyle = color;
+        context.stroke();
+        label(context, text, left + badgeWidth / 2, top + badgeHeight / 2, '#e6eef6');
+        occupied.push({ left, top, right, bottom });
+        shown++;
+        break;
+      }
+    }
+    context.restore();
+    return shown;
+  }
+
   function drawOrbit() {
     const surface = prepareCanvas(orbitCanvas);
     if (!surface) return;
@@ -669,13 +759,18 @@ function start() {
 
     const visualDiameter = Math.max(5, route.diameter / 1_000 * scale);
     const segments = positions.flatMap((points, path) =>
-      points.slice(1).map((to, index) => ({ from: points[index], to, palette: PIPE_PALETTES[Number(path > 0)] })));
+      points.slice(1).map((to, index) => ({ from: points[index], to, path, index })));
     segments.sort((a, b) => b.from.depth + b.to.depth - a.from.depth - a.to.depth);
-    for (const { from, to, palette } of segments) drawPipe(context, from, to, visualDiameter, palette);
+    for (const { from, to, path } of segments) drawPipe(context, from, to, visualDiameter, PIPE_PALETTES[Number(path > 0)]);
 
     const markers = markersOf(positions);
     markers.sort((a, b) => b.point.depth - a.point.depth);
     drawMarkers(context, markers);
+    const hiddenDimensions = dimensionToggle.checked && segments.length
+      ? segments.length - drawDimensions(surface, paths, segments, markers, visualDiameter)
+      : 0;
+    dimensionOverflow.hidden = !hiddenDimensions;
+    if (hiddenDimensions) dimensionOverflow.textContent = `ดูขนาดอีก ${hiddenDimensions} ช่วงในตาราง`;
 
     const origin = { x: 35, y: height - 30 };
     const rotatedOrigin = project({ x: 0, y: 0, z: 0 });
@@ -795,6 +890,7 @@ function start() {
     element(`${prefix}-zoom-in`).addEventListener('click', () => zoom(currentView(), 1.25, redraw));
   }
   element('plan-fit').addEventListener('click', fitPlan);
+  dimensionToggle.addEventListener('change', drawOrbit);
   element('orbit-reset').addEventListener('click', () => {
     Object.assign(orbit, { azimuth: DEFAULT_AZIMUTH, elevation: DEFAULT_ELEVATION, zoom: 1 });
     drawOrbit();

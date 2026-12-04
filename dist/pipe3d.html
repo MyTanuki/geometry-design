@@ -62,8 +62,12 @@
             <button type="button" id="orbit-reset">ตั้งมุมเดิม</button>
           </div>
         </header>
-        <canvas id="orbit-canvas" tabindex="0" aria-label="มุมมองแนวท่อ 3D ลากหรือกดปุ่มลูกศรเพื่อหมุนมุมมอง"></canvas>
-        <footer class="panel-foot"><span><i class="legend-dot"></i> จุดดัด</span><span id="reversal-legend" hidden><i class="legend-dot reversal-dot"></i> กลับทิศ 180°</span><span id="branch-legend" hidden><i class="legend-dot branch-dot"></i> แขนง / สามทาง (T)</span><span>ลากเพื่อหมุน</span></footer>
+        <canvas id="orbit-canvas" tabindex="0" aria-label="มุมมองแนวท่อ 3D ลากหรือกดปุ่มลูกศรเพื่อหมุนมุมมอง" aria-details="route-points"></canvas>
+        <footer class="panel-foot">
+          <label class="dimension-toggle"><input type="checkbox" id="show-dimensions" aria-controls="orbit-canvas" checked> แสดงขนาดช่วงท่อ</label>
+          <span><i class="legend-dot"></i> จุดดัด</span><span id="reversal-legend" hidden><i class="legend-dot reversal-dot"></i> กลับทิศ 180°</span><span id="branch-legend" hidden><i class="legend-dot branch-dot"></i> แขนง / สามทาง (T)</span><span>ลากเพื่อหมุน</span>
+          <a class="dimension-overflow" id="dimension-overflow" href="#route-points" hidden></a>
+        </footer>
       </section>
 
       <aside class="panel route-panel" aria-labelledby="route-heading">
@@ -100,9 +104,9 @@
           </div>
         </div>
         <div class="table-wrap">
-          <table>
-            <caption class="sr-only">พิกัดและความยาวจากจุดก่อนหน้า หน่วยเมตร และมุมเปลี่ยนทิศ 3D</caption>
-            <thead><tr><th scope="col">จุด</th><th scope="col">X</th><th scope="col">Y</th><th scope="col">Z</th><th scope="col">ช่วง (ม.)</th><th scope="col">มุม 3D</th></tr></thead>
+          <table id="route-points">
+            <caption class="sr-only">พิกัด ความยาวตามแนวแกนจากจุดก่อนหน้า (เมตร) เส้นผ่านศูนย์กลางภายนอก (มิลลิเมตร) และมุมเปลี่ยนทิศ 3D</caption>
+            <thead><tr><th scope="col">จุด</th><th scope="col">X</th><th scope="col">Y</th><th scope="col">Z</th><th scope="col">ช่วง (ม.)</th><th scope="col">OD (มม.)</th><th scope="col">มุม 3D</th></tr></thead>
             <tbody id="route-table"></tbody>
           </table>
           <p id="empty" class="empty">เริ่มบนผังหรือกรอกพิกัดจุดแรก</p>

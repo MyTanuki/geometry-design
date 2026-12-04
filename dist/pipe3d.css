@@ -74,6 +74,9 @@ h1 { font-size: clamp(25px, 3vw, 34px); line-height: 1.2; }
 .view-controls { display: flex; gap: 4px; flex-shrink: 0; }
 .view-controls button { min-width: 31px; min-height: 31px; padding: 0 7px; font-size: 12px; }
 .panel-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; min-height: 34px; padding: 5px 12px; color: var(--muted); font-size: 11px; border-top: 1px solid var(--border); }
+.dimension-toggle { display: inline-flex; align-items: center; gap: 5px; min-height: 23px; cursor: pointer; }
+.dimension-toggle input { width: 14px; height: 14px; min-height: 0; margin: 0; accent-color: var(--accent); cursor: inherit; }
+.dimension-overflow { flex-basis: 100%; color: var(--accent); text-decoration: underline; }
 .legend-dot { background: var(--gold); border-radius: 50%; display: inline-block; width: 7px; height: 7px; margin-inline-end: 3px; }
 .reversal-dot { background: #ffaba0; }
 .branch-dot { background: #b9a5fb; }
